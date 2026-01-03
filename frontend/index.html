@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Task Manager</title>
+    <!-- Amazon Cognito SDK -->
+    <script src="https://cdn.jsdelivr.net/npm/amazon-cognito-identity-js@6.3.6/dist/amazon-cognito-identity.min.js"></script>
+    
+    <!-- Our configuration -->
+    <script src="config.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 600px;
+            margin: 50px auto;
+            padding: 20px;
+            background-color: #f0f0f0;
+        }
+        .container {
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 0 10px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+            text-align: center;
+        }
+        input, button {
+            width: 100%;
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 5px;
+            border: 1px solid #ddd;
+        }
+        button {
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            cursor: pointer;
+            font-size: 16px;
+        }
+        button:hover {
+            background-color: #45a049;
+        }
+        .task-list {
+            margin-top: 20px;
+        }
+        .task-item {
+            background: #f9f9f9;
+            padding: 10px;
+            margin: 5px 0;
+            border-radius: 5px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .delete-btn {
+            background-color: #f44336;
+            color: white;
+            border: none;
+            padding: 5px 10px;
+            border-radius: 3px;
+            cursor: pointer;
+            width: auto;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>📝 My Task Manager</h1>
+        
+        <div id="auth-section">
+            <h2>Login</h2>
+            <input type="email" id="email" placeholder="Email">
+            <input type="password" id="password" placeholder="Password">
+            <button onclick="login()">Login</button>
+            <button onclick="signup()">Sign Up</button>
+        </div>
+
+        <div id="task-section" style="display: none;">
+            <h2>My Tasks</h2>
+            <input type="text" id="task-input" placeholder="Enter a new task">
+            <button onclick="addTask()">Add Task</button>
+            
+            <div class="task-list" id="task-list">
+                <!-- Tasks will appear here -->
+            </div>
+            
+            <button onclick="logout()" style="background-color: #ff9800; margin-top: 20px;">Logout</button>
+        </div>
+    </div>
+
+    <script>
+        // Initialize Cognito
+        const poolData = {
+            UserPoolId: awsConfig.userPoolId,
+            ClientId: awsConfig.userPoolClientId
+        };
+        const userPool = new AmazonCognitoIdentity.CognitoUserPool(poolData);
+        
+        let currentUser = null;
+        let idToken = null;
+
+        // Check if user is already logged in
+        window.onload = function() {
+            currentUser = userPool.getCurrentUser();
+            if (currentUser) {
+                currentUser.getSession((err, session) => {
+                    if (err) {
+                        console.error(err);
+                        return;
+                    }
+                    if (session.isValid()) {
+                        idToken = session.getIdToken().getJwtToken();
+                        showTaskSection();
+                        loadTasks();
+                    }
+                });
+            }
+        };
+
+        function signup() {
+            const email = document.getElementById('email').value;
+            const password = document.getElementById('password').value;
+            
+            if (!email || !password) {
+                alert('Please enter email and password');
+                return;
+            }
+            
+            const attributeList = [
+                new AmazonCognitoIdentity.CognitoUserAttribute({
+                    Name: 'email',
+                    Value: email
+                })
+            ];
+            
+            userPool.signUp(email, password, attributeList, null, (err, result) => {
+                if (err) {
+                    alert('Sign up failed: ' + err.message);
+                    return;
+                }
+                alert('Sign up successful! Please check your email for verification code.');
+                const verificationCode = prompt('Enter the verification code from your email:');
+                
+                if (verificationCode) {
+                    const cognitoUser = result.user;
+                    cognitoUser.confirmRegistration(verificationCode, true, (err, result) => {
+                        if (err) {
+                            alert('Verification failed: ' + err.message);
+                            return;
+                        }
+                        alert('Account verified! You can now log in.');
+                    });
+                }
+            });
+        }
+
+        function login() {
+            const email = document.getElementById('email').value;
+            const password = document.getElementById('password').value;
+            
+            if (!email || !password) {
+                alert('Please enter email and password');
+                return;
+            }
+            
+            const authenticationData = {
+                Username: email,
+                Password: password,
+            };
+            
+            const authenticationDetails = new AmazonCognitoIdentity.AuthenticationDetails(authenticationData);
+            
+            const userData = {
+                Username: email,
+                Pool: userPool
+            };
+            
+            const cognitoUser = new AmazonCognitoIdentity.CognitoUser(userData);
+            
+            cognitoUser.authenticateUser(authenticationDetails, {
+                onSuccess: (result) => {
+                    console.log('Login successful!');
+                    currentUser = cognitoUser;
+                    idToken = result.getIdToken().getJwtToken();
+                    showTaskSection();
+                    loadTasks();
+                },
+                onFailure: (err) => {
+                    alert('Login failed: ' + err.message);
+                }
+            });
+        }
+
+        function logout() {
+            if (currentUser) {
+                currentUser.signOut();
+                currentUser = null;
+                idToken = null;
+            }
+            document.getElementById('auth-section').style.display = 'block';
+            document.getElementById('task-section').style.display = 'none';
+            document.getElementById('task-list').innerHTML = '';
+            document.getElementById('email').value = '';
+            document.getElementById('password').value = '';
+        }
+
+        function showTaskSection() {
+            document.getElementById('auth-section').style.display = 'none';
+            document.getElementById('task-section').style.display = 'block';
+        }
+
+        // Load all tasks from API
+        async function loadTasks() {
+            try {
+                const response = await fetch(`${awsConfig.apiEndpoint}/tasks`, {
+                    method: 'GET',
+                    headers: {
+                        'Authorization': idToken,
+                        'Content-Type': 'application/json'
+                    }
+                });
+                
+                const data = await response.json();
+                
+                if (response.ok) {
+                    displayTasks(data.tasks);
+                } else {
+                    console.error('Failed to load tasks:', data);
+                }
+            } catch (error) {
+                console.error('Error loading tasks:', error);
+                alert('Failed to load tasks. Please try again.');
+            }
+        }
+
+        // Display tasks on the page
+        function displayTasks(tasks) {
+            const taskList = document.getElementById('task-list');
+            taskList.innerHTML = '';
+            
+            if (tasks.length === 0) {
+                taskList.innerHTML = '<p style="text-align: center; color: #999;">No tasks yet. Add one above!</p>';
+                return;
+            }
+            
+            tasks.forEach(task => {
+                const taskItem = document.createElement('div');
+                taskItem.className = 'task-item';
+                taskItem.innerHTML = `
+                    <span>${task.taskText}</span>
+                    <button class="delete-btn" onclick="deleteTask('${task.taskId}')">Delete</button>
+                `;
+                taskList.appendChild(taskItem);
+            });
+        }
+
+        // Add a new task
+        async function addTask() {
+            const input = document.getElementById('task-input');
+            const taskText = input.value.trim();
+            
+            if (taskText === '') {
+                alert('Please enter a task!');
+                return;
+            }
+            
+            try {
+                const response = await fetch(`${awsConfig.apiEndpoint}/tasks`, {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': idToken,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ taskText: taskText })
+                });
+                
+                const data = await response.json();
+                
+                if (response.ok) {
+                    input.value = '';
+                    loadTasks(); // Reload all tasks
+                    console.log('Task created:', data);
+                } else {
+                    alert('Failed to create task: ' + data.message);
+                }
+            } catch (error) {
+                console.error('Error creating task:', error);
+                alert('Failed to create task. Please try again.');
+            }
+        }
+
+        // Delete a task
+        async function deleteTask(taskId) {
+            if (!confirm('Are you sure you want to delete this task?')) {
+                return;
+            }
+            
+            try {
+                const response = await fetch(`${awsConfig.apiEndpoint}/tasks/${taskId}`, {
+                    method: 'DELETE',
+                    headers: {
+                        'Authorization': idToken,
+                        'Content-Type': 'application/json'
+                    }
+                });
+                
+                const data = await response.json();
+                
+                if (response.ok) {
+                    loadTasks(); // Reload all tasks
+                    console.log('Task deleted:', data);
+                } else {
+                    alert('Failed to delete task: ' + data.message);
+                }
+            } catch (error) {
+                console.error('Error deleting task:', error);
+                alert('Failed to delete task. Please try again.');
+            }
+        }
+    </script>
+</body>
+</html>
